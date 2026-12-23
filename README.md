@@ -1,6 +1,6 @@
 # dotenv for Blood
 
-Read a shell variable or fall back to a local `.env` file. Requires Blood 0.0.19 or compatible.
+Read shell variables and .env files without changing the process environment. Tested on Blood 0.0.19.
 
 ```blood
 namespace app
@@ -13,22 +13,50 @@ pub fn main() fails { dotenv.Error } {
 }
 ```
 
-Install from your application's package directory.
+## Install
+
+Install from your application’s package directory.
 
 ```sh
-blood pkg add github:oieduardorabelo/blood-dotenv@v0.0.2 --name dotenv --caps Env,Fs
+blood pkg add github:oieduardorabelo/blood-dotenv@v0.0.3 --name dotenv --caps Env,Fs
 ```
 
-Commit the updated `package.blood` and `package.lock`.
+To test locally, include this directory in a Blood workspace and add `Dep { name: "dotenv" }` to the app.
 
-- `dotenv.var("NAME")?` checks the process first, including empty values. It reads `.env` from the working directory only when needed. Missing file or key returns `.None`.
-- `dotenv.load("local.env")?` reads a file into a map once. Missing files raise a read error.
-- `dotenv.parse(text)?` parses a string without filesystem access.
+## Read once
 
-Use one assignment per line. ASCII names start with a letter or underscore and may contain digits. Optional export prefixes, comments, single and double quotes, and empty values work. Double quotes support backslash escapes for newline, carriage return, tab, quote and backslash. Last assignment wins. Quoted values can span lines. Single quotes decode escaped backslashes and apostrophes. No shell commands run and the process environment stays unchanged.
+```blood
+let config = dotenv.open(dotenv.Options {})?
+let host = config.var("HOST") ?? "localhost"
+let port = config.var("PORT") ?? "3000"
+```
 
-`parse` and `load` expand `${NAME}` and `${NAME:-default}` using earlier assignments only. An empty string counts as defined. Unresolved names expand to empty text unless a default is present. Bare `$NAME` stays literal. Each parse allows up to 8 MiB of substituted text.
+- `dotenv.var(key)?` checks the shell first. If missing, it looks for the nearest .env starting in the working directory and moving up to the root. A missing file or key returns `.None`. Use `open` for multiple lookups to avoid rereading the file.
+- `dotenv.find(start)?` returns the nearest .env path starting in the given directory. `config.path` shows the file actually loaded.
+- `Options { path: .Some("local.env") }` reads only that file and reports a missing file. Use this when a parent directory may contain an unrelated .env.
+- `override_env: true` gives file values priority over shell values for both lookups and interpolation. An empty string counts as a value.
+- `strict: false` skips malformed entries. Check `config.document.invalid_lines` for their starting line numbers. Strict mode stops at the first error. An unclosed quote can consume all remaining lines.
+- `interpolate: false` keeps references literal.
+- Set `BLOOD_DOTENV_DISABLED` in the shell to `1`, `true`, `yes`, `on`, `y` or `t` (case insensitive) to skip file reads in `open` and `var`. Shell variables remain available.
 
-Use single quotes around keys containing spaces. A bare key like `PORT` removes its previous value, while `PORT=` stores an empty string. Use `parse_document(text)?` for both `.values` and the set of bare keys in `.unset`.
+## Parse without shell access
+
+`dotenv.parse(text)?` returns a string map. `dotenv.load(path)?` explicitly reads a UTF-8 file and parses it the same way. These functions use earlier file assignments only. They ignore the disable flag and never read the shell. Use `dotenv.parse_document(text)?` to also inspect bare keys in `.unset`.
+
+```dotenv
+DOMAIN=example.org
+EMAIL=admin@${DOMAIN}
+URL=https://${DOMAIN}:${PORT:-443}
+MESSAGE="Hello
+World"
+EMPTY=
+UNASSIGNED
+```
+
+A reference uses the previous assignment or, with `open`, a shell value. Missing references use the given default or an empty string. Bare `$NAME` stays literal. Substitutions are single pass, including in quoted values. Each parse allows up to 8 MiB of substituted text.
+
+Names use ASCII letters, digits and underscores and cannot start with a digit. Single-quote a key to allow spaces. Optional `export` prefixes and comments are supported. Last assignment wins. A bare key removes an earlier file value. It never deletes a shell variable.
+
+Quoted values can span lines. Single quotes decode escaped backslashes and apostrophes. Double quotes also decode escaped double quotes and `\\a`, `\\b`, `\\f`, `\\n`, `\\r`, `\\t` and `\\v`. No shell commands run.
 
 Keep secrets out of Git. Run `blood check`, `blood test` and `blood lint` to verify.

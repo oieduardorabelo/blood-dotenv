@@ -1,18 +1,81 @@
 namespace dotenv
 
-pub fn load(path: str) -> Map<str, str> needs { std.sys.Fs } fails { Error } {
-    let text = try { std.sys.Fs.read_text(path)? } catch {
+pub struct Options {
+    path: Option<str> = .None
+    override_env: bool = false
+    strict: bool = true
+    interpolate: bool = true
+}
+
+pub struct Config {
+    document: Document
+    path: Option<str>
+    priv override_env: bool
+}
+
+priv fn read(path: str) -> str needs { std.sys.Fs } fails { Error } {
+    try { std.sys.Fs.read_text(path)? } catch {
         std.Malformed { .. } => fail .InvalidUtf8
         std.sys.IoError { kind, .. } => fail .Read(kind)
     }
-    parse(text)?
 }
 
-/// Prefer the process environment. A missing .env file is optional.
+pub fn load(path: str) -> Map<str, str> needs { std.sys.Fs } fails { Error } {
+    parse(read(path)?)?
+}
+
+/// Return the closest .env in the starting directory or its parents.
+pub fn find(start: str) -> Option<str> needs { std.sys.Fs } fails { Error } {
+    try {
+        let dir = std.sys.Fs.resolve(start)?
+        loop {
+            let path = std.path.join(dir, ".env")
+            if std.sys.Fs.exists(path)? {
+                let real = std.sys.Fs.resolve(path)?
+                if std.sys.Fs.stat(real)?.kind == .File { return .Some(path) }
+            }
+            let parent = std.path.parent(dir) ?? ""
+            if parent.is_empty() || parent == dir { return .None }
+            dir = move parent
+        }
+    } catch { std.sys.IoError { kind, .. } => fail .Read(kind) }
+}
+
+priv fn disabled(value: str) -> bool {
+    let flag = value.trim()
+    if flag.len() > 4 { return false }
+    let bytes = std.bytes.Bytes.new()
+    for i in 0..flag.len() {
+        let b = flag.byte(i)
+        bytes.push_byte(if b >= 65 && b <= 90 { b + 32 } else { b })
+    }
+    let lower = bytes.to_str() ?? ""
+    lower == "1" || lower == "true" || lower == "yes" || lower == "on" || lower == "y" || lower == "t"
+}
+
+priv fn choose(file: Option<str>, env: Option<str>, prefer_file: bool) -> Option<str> {
+    if prefer_file && file.is_some() { return file.clone() }
+    if env.is_some() { return env.clone() }
+    file.clone()
+}
+
+/// Read once. Lookups reuse the parsed file and never mutate the environment.
+pub fn open(options: Options) -> Config needs { std.sys.Env, std.sys.Fs } fails { Error } {
+    let path: Option<str> = if disabled(std.sys.Env.var("BLOOD_DOTENV_DISABLED") ?? "") { .None }
+        else if options.path.is_some() { options.path.clone() }
+        else { find(".")? }
+    let text = if path is .Some(p) { read(p)? } else { "" }
+    let document = decode(text, options.interpolate, options.strict, { doc, key =>
+        choose(doc.values.lookup(key), std.sys.Env.var(key), options.override_env)
+    })?
+    Config { document, path, override_env: options.override_env }
+}
+
+pub fn Config.var(c: Config, key: str) -> Option<str> needs { std.sys.Env } {
+    choose(c.document.values.lookup(key), std.sys.Env.var(key), c.override_env)
+}
+
 pub fn var(key: str) -> Option<str> needs { std.sys.Env, std.sys.Fs } fails { Error } {
     if std.sys.Env.var(key) is .Some(v) { return .Some(v.clone()) }
-    try { load(".env")?.lookup(key) } catch {
-        Error.Read(.NotFound) => .None
-        _ => ?
-    }
+    open(Options {})?.var(key)
 }

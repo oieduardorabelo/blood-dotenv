@@ -59,3 +59,67 @@ test "quote-specific escapes" {
     assert b.byte(0) == 7 && b.byte(1) == 8 && b.byte(2) == 12 && b.byte(3) == 11
     assert b.ends_with("'\\q")
 }
+
+priv layer FakeEnv(move flag: str): std.sys.Env {
+    fn var(name: str) -> Option<str> {
+        if name == "BLOOD_DOTENV_DISABLED" { return .Some(flag.clone()) }
+        if name == "HOST" { return .Some("shell") }
+        .None
+    }
+    fn var_bytes(name: str) -> Option<std.bytes.Bytes> { .None }
+    fn vars_bytes() -> Vec<std.sys.EnvEntryBytes> { [] }
+    fn arg(i: u64) -> Option<str> { .None }
+    fn arg_bytes(i: u64) -> Option<std.bytes.Bytes> { .None }
+    fn hostname() -> str { "test" }
+}
+
+test "nearest file wins" {
+    provide { std.sys.MemFs } {
+        std.sys.Fs.make_dir_all("app/src/sub")?
+        assert find("app/src/sub")?.is_none()
+        std.sys.write_text("app/.env", "A=1")?
+        assert find("app/src/sub")? == .Some(std.sys.Fs.resolve("app/.env")?)
+        std.sys.write_text("app/src/.env", "A=2")?
+        assert find("app/src/sub")? == .Some(std.sys.Fs.resolve("app/src/.env")?)
+    }
+}
+
+test "lookup and interpolation share precedence" {
+    provide { std.sys.MemFs, FakeEnv("off") } {
+        assert var("MISSING")?.is_none()
+        std.sys.write_text(".env", "HOST=file\nSITE=https://$${HOST}")?
+        assert var("HOST")? == .Some("shell")
+        assert var("SITE")? == .Some("https://shell")
+        let c = open(Options { override_env: true })?
+        std.sys.Fs.remove(".env")?
+        assert c.var("HOST") == .Some("file")
+        assert c.var("SITE") == .Some("https://file")
+    }
+}
+
+test "explicit file with literal references and bad lines" {
+    provide { std.sys.MemFs, FakeEnv("off") } {
+        std.sys.write_text("test.env", "A=Earth\n=bad\nB=$${A}")?
+        let c = open(Options { path: .Some("test.env"), strict: false, interpolate: false })?
+        assert c.var("B") == .Some("$${A}")
+        assert c.document.invalid_lines == [2]
+    }
+}
+
+test "disable automatic loading without hiding shell values" {
+    provide { std.sys.MemFs, FakeEnv("TrUe") } {
+        std.sys.write_text(".env", "=invalid")?
+        assert var("HOST")? == .Some("shell")
+        assert var("OTHER")?.is_none()
+        let c = open(Options { path: .Some("missing.env") })?
+        assert c.path.is_none()
+        assert c.var("HOST") == .Some("shell")
+    }
+}
+
+test "explicit missing file returns a read error" {
+    provide { std.sys.MemFs, FakeEnv("0") } {
+        let result = try open(Options { path: .Some("absent") })
+        assert result is .Err(.Read(.NotFound))
+    }
+}
