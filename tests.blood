@@ -9,9 +9,9 @@ test "assignments and comments" {
 }
 
 test "quotes and escapes" {
-    let vars = parse("A=' Olá # \\n ' # comment\nB=\"Olá\\n\\\"yes\\\"\"")?
-    assert vars.get("A")? == " Olá # \\n "
-    assert vars.get("B")? == "Olá\n\"yes\""
+    let vars = parse("A=' Earth 🌍 # \\n ' # comment\nB=\"Earth 🌍\\n\\\"yes\\\"\"")?
+    assert vars.get("A")? == " Earth 🌍 # \\n "
+    assert vars.get("B")? == "Earth 🌍\n\"yes\""
 }
 
 test "errors report only line numbers" {
