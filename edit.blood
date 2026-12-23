@@ -1,0 +1,122 @@
+namespace dotenv
+
+pub fn get_key(path: str, key: str) -> Option<str> needs { std.sys.Fs } fails { Error } {
+    load(path)?.lookup(key)
+}
+
+priv fn encode_value(value: str) -> str {
+    let escaped = value.replace("\\", "\\\\").replace("\"", "\\\"")
+        .replace("\n", "\\n").replace("\r", "\\r").replace("\t", "\\t")
+    "\"$escaped\""
+}
+
+// Locate the original comment outside quotes. The parser already validated the entry.
+priv fn comment(row: str, start: u64, quote: u8) -> u64 {
+    let inside = quote != 0
+    let escaped = false
+    for i in start..row.len() {
+        let b = row.byte(i)
+        if inside {
+            if escaped { escaped = false }
+            else if b == 92 { escaped = true }
+            else if b == quote { inside = false }
+        } else if b == 35 && (quote != 0 || i == 0 || row.byte(i-1) == 32 || row.byte(i-1) == 9) {
+            return i
+        }
+    }
+    row.len()
+}
+
+priv fn replace_value(rows: Vec<str>, index: u64, pos: u64, s: str, key: str, encoded: str) -> str {
+    let first = rows[index]
+    let last = rows[pos-1]
+    let multiline = pos > index + 1
+    let name = if s.starts_with("'") { "'$key'" } else { key.clone() }
+    let end = (first.find(s) ?? 0) + name.len()
+    let start = end
+    while start < first.len() && (first.byte(start) == 32 || first.byte(start) == 9) { start = start + 1 }
+    if start == first.len() || first.byte(start) != 61 {
+        return "${first[..end]}=$encoded${first[end..]}"
+    }
+    start = start + 1
+    let after_eq = start
+    while start < first.len() && (first.byte(start) == 32 || first.byte(start) == 9) { start = start + 1 }
+    let b = if start < first.len() { first.byte(start) } else { 0 }
+    let quote: u8 = if b == 34 || b == 39 { b } else { 0 }
+    let scan = if multiline { 0 } else if quote != 0 { start + 1 } else { start }
+    let tail = comment(last, scan, quote)
+    let min = if multiline { 0 } else { after_eq }
+    let suffix = tail
+    while suffix > min && (last.byte(suffix-1) == 32 || last.byte(suffix-1) == 9) { suffix = suffix - 1 }
+    if !multiline && suffix < start { start = suffix }
+    "${first[..start]}$encoded${last[suffix..]}"
+}
+
+priv fn edit(text: str, key: str, value: Option<str>) -> str fails { Error } {
+    let encoded = encode_value(value.clone() ?? "")
+    let rows = text.replace("\r\n", "\n").replace("\r", "\n").split("\n")
+    let out = ""
+    let pos: u64 = 0
+    let offset: u64 = 0
+    let found = false
+    let newline = if text.contains("\r\n") { "\r\n" } else if text.contains("\r") { "\r" } else { "\n" }
+    while pos < rows.len() {
+        let first = pos
+        let s = rows[pos].trim()
+        pos = pos + 1
+        let matched = false
+        if !s.is_empty() && !s.starts_with("#") {
+            if s.starts_with("export ") || s.starts_with("export\t") { s = s[7..].trim() }
+            matched = binding(s, rows, mut pos)?.key == key
+        }
+        let begin = offset
+        let end = offset
+        for i in first..pos {
+            end = offset + rows[i].len()
+            offset = end
+            if offset < text.len() && text.byte(offset) == 13 { offset = offset + 1 }
+            if offset < text.len() && text.byte(offset) == 10 { offset = offset + 1 }
+        }
+        if !matched { out.push(text[begin..offset]) }
+        else {
+            found = true
+            if value.is_some() {
+                out.push(replace_value(rows, first, pos, s, key, encoded))
+                out.push(text[end..offset])
+            }
+        }
+    }
+    if !found && value.is_some() {
+        if !text.is_empty() && !text.ends_with("\n") && !text.ends_with("\r") { out.push(newline) }
+        let name = if valid_key(key) { key.clone() } else { "'$key'" }
+        out.push("$name=$encoded$newline")
+    }
+    out
+}
+
+priv fn update(path: str, key: str, value: Option<str>) -> bool needs { std.sys.Fs } fails { Error } {
+    if key.is_empty() || key.contains("'") || key.contains("\r") || key.contains("\n") || key.contains("\0") {
+        fail .InvalidKey
+    }
+    if value is .Some(v) && v.contains("\0") { fail .InvalidValue }
+    let exists = try {
+        if std.sys.Fs.exists(path)? {
+            if std.sys.Fs.stat(path)?.kind != .File { fail .Write(.Invalid) }
+            true
+        } else { false }
+    } catch { std.sys.IoError { kind, .. } => fail .Read(kind), _ => ? }
+    let original = if exists { read(path)? } else { "" }
+    let result = edit(original, key, value)?
+    if original == result { return false }
+    try { std.sys.Fs.write(path, std.bytes.of_str(result))? }
+    catch { std.sys.IoError { kind, .. } => fail .Write(kind) }
+    true
+}
+
+pub fn set_key(path: str, key: str, value: str) -> bool needs { std.sys.Fs } fails { Error } {
+    update(path, key, .Some(value.clone()))?
+}
+
+pub fn unset_key(path: str, key: str) -> bool needs { std.sys.Fs } fails { Error } {
+    update(path, key, .None)?
+}

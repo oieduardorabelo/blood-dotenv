@@ -18,7 +18,7 @@ pub fn main() fails { dotenv.Error } {
 Install from your application’s package directory.
 
 ```sh
-blood pkg add github:oieduardorabelo/blood-dotenv@v0.0.3 --name dotenv --caps Env,Fs
+blood pkg add github:oieduardorabelo/blood-dotenv@v0.0.4 --name dotenv --caps Env,Fs
 ```
 
 To test locally, include this directory in a Blood workspace and add `Dep { name: "dotenv" }` to the app.
@@ -60,3 +60,11 @@ Names use ASCII letters, digits and underscores and cannot start with a digit. S
 Quoted values can span lines. Single quotes decode escaped backslashes and apostrophes. Double quotes also decode escaped double quotes and `\\a`, `\\b`, `\\f`, `\\n`, `\\r`, `\\t` and `\\v`. No shell commands run.
 
 Keep secrets out of Git. Run `blood check`, `blood test` and `blood lint` to verify.
+
+## Edit files
+
+- `dotenv.get_key(path, key)?` reads one value from a file.
+- `dotenv.set_key(path, key, value)?` updates every occurrence or appends a new assignment. It creates a missing file.
+- `dotenv.unset_key(path, key)?` removes all occurrences, including their inline comments.
+
+Both edits return true when the file changed. They preserve unrelated lines, line endings, export prefixes and inline comments on updated entries. Updated values use double quotes, with escapes for quotes, backslashes and line breaks. References like `${NAME}` still expand on read. Edits reject malformed input and symbolic link targets. Blood writes the result atomically. Concurrent edits are not locked.

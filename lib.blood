@@ -5,6 +5,9 @@ pub enum Error {
     InvalidLine { line: u64 }
     ExpansionLimit { line: u64 }
     InvalidUtf8
+    InvalidKey
+    InvalidValue
+    Write { kind: std.sys.IoKind }
     Read { kind: std.sys.IoKind }
 }
 

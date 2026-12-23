@@ -123,3 +123,43 @@ test "explicit missing file returns a read error" {
         assert result is .Err(.Read(.NotFound))
     }
 }
+
+test "edit preserves export, comments and mixed line endings" {
+    provide { std.sys.MemFs } {
+        let file = "config.env"
+        std.sys.write_text(file, "# note\r\n export KEY = 'first\r\nsecond # part'  # keep\r\nB=Earth\nKEY=other")?
+        assert set_key(file, "KEY", "new")?
+        assert std.sys.Fs.read_text(file)? == "# note\r\n export KEY = \"new\"  # keep\r\nB=Earth\nKEY=\"new\""
+        assert !set_key(file, "KEY", "new")?
+        assert unset_key(file, "KEY")?
+        assert !unset_key(file, "KEY")?
+        assert std.sys.Fs.read_text(file)? == "# note\r\nB=Earth\n"
+    }
+}
+
+test "create, escape and edit bare or quoted names" {
+    provide { std.sys.MemFs } {
+        let file = "config.env"
+        let value = "🌍\n\\\t\"#"
+        assert set_key(file, "my key", value)?
+        assert get_key(file, "my key")? == .Some(value.clone())
+        assert set_key(file, "my key", "next")?
+        assert get_key(file, "my key")? == .Some("next")
+        std.sys.write_text(file, "X # keep\nY= # empty")?
+        assert set_key(file, "X", "one")?
+        assert set_key(file, "Y", "two")?
+        assert set_key(file, "Z", "three")?
+        assert std.sys.Fs.read_text(file)? == "X=\"one\" # keep\nY=\"two\" # empty\nZ=\"three\"\n"
+    }
+}
+
+test "reject unsafe edits without changing the file" {
+    provide { std.sys.MemFs } {
+        std.sys.write_text("file", "A=old\n=bad")?
+        let bad = try set_key("file", "A", "new")
+        assert bad is .Err(.InvalidLine(2))
+        let key = try set_key("file", "B\nX", "new")
+        assert key is .Err(.InvalidKey)
+        assert std.sys.Fs.read_text("file")? == "A=old\n=bad"
+    }
+}
