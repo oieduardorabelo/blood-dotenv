@@ -16,7 +16,7 @@ pub fn main() fails { dotenv.Error } {
 Install from your application's package directory.
 
 ```sh
-blood pkg add github:oieduardorabelo/blood-dotenv@v0.1.0 --name dotenv --caps Env,Fs
+blood pkg add github:oieduardorabelo/blood-dotenv@v0.0.1 --name dotenv --caps Env,Fs
 ```
 
 Commit the updated `package.blood` and `package.lock`.
