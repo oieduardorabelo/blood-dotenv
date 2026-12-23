@@ -1,0 +1,87 @@
+namespace dotenv_cli
+
+priv fn invoke(dir: std.r#test.TempDir, args: Vec<str>, code: u8) -> std.sys.Output
+    needs { std.sys.Fs, std.sys.Process } fails { std.sys.IoError } {
+    let cmd = std.sys.command(std.sys.Fs.resolve(".blood/dotenv")?)
+    cmd.cwd = dir.path()
+    cmd.args = args.clone()
+    cmd.env = .Some(["PATH=/usr/bin:/bin", "HOST=shell"])
+    cmd.timeout_ns = 10000000000
+    let result = std.sys.Process.run_status(cmd)?
+    assert result.status == .Code(code)
+    result
+}
+
+test "edit a private file and report missing keys" {
+    provide { std.sys.Host } {
+        let dir = std.r#test.TempDir.with_prefix("dotenv")?
+        defer std.r#test.TempDir.close(move dir)?
+        assert invoke(dir, ["set", "NAME", "Planet Earth"], 0)?.stdout == ""
+        assert std.sys.Fs.stat(dir.join(".env")?)?.mode % 64 == 0
+        assert invoke(dir, ["get", "NAME"], 0)?.stdout == "Planet Earth\n"
+        let _ = invoke(dir, ["set", "NAME", "Mars"], 0)?
+        assert invoke(dir, ["list"], 0)?.stdout == "NAME=Mars\n"
+        let _ = invoke(dir, ["unset", "NAME"], 0)?
+        let _ = invoke(dir, ["get", "NAME"], 1)?
+        let _ = invoke(dir, ["unset", "NAME"], 1)?
+    }
+}
+
+test "both file flags select the same custom file" {
+    provide { std.sys.Host } {
+        let dir = std.r#test.TempDir.with_prefix("dotenv")?
+        defer std.r#test.TempDir.close(move dir)?
+        let _ = invoke(dir, ["-f", "local.env", "set", "NAME", "Earth"], 0)?
+        assert invoke(dir, ["--file", "local.env", "get", "NAME"], 0)?.stdout == "Earth\n"
+        assert !std.sys.Fs.exists(dir.join(".env")?)?
+    }
+}
+
+test "run passes environment, arguments and exit code" {
+    provide { std.sys.Host } {
+        let dir = std.r#test.TempDir.with_prefix("dotenv")?
+        defer std.r#test.TempDir.close(move dir)?
+        std.sys.write_text(dir.join(".env")?, "HOST=file\nURL=https://$${HOST}\n")?
+        let script = "printf '%s %s\\n' \"$$URL\" \"$$1\"; exit 2"
+        for host in ["shell", "file"] {
+            let args: Vec<str> = ["run"]
+            if host == "file" { args.push("--override") }
+            for arg in ["--", "/bin/sh", "-c", script.clone(), "child", "two words"] {
+                args.push(arg.clone())
+            }
+            let result = invoke(dir, args, 2)?
+            assert result.stdout == "https://$host two words\n"
+            assert result.stderr == ""
+        }
+    }
+}
+
+test "errors hide values and leave malformed files intact" {
+    provide { std.sys.Host } {
+        let dir = std.r#test.TempDir.with_prefix("dotenv")?
+        defer std.r#test.TempDir.close(move dir)?
+        let file = dir.join(".env")?
+        std.sys.write_text(file, "=private\n")?
+        let result = invoke(dir, ["set", "A", "secret"], 1)?
+        assert result.stderr.contains("line 1")
+        assert !result.stderr.contains("private")
+        assert !result.stderr.contains("secret")
+        assert std.sys.Fs.read_text(file)? == "=private\n"
+        assert invoke(dir, ["run", "--"], 2)?.stderr.contains("Usage")
+        assert invoke(dir, ["--version"], 0)?.stdout.contains("0.0.5")
+    }
+}
+
+test "reject symlinks without changing their targets" {
+    provide { std.sys.Host } {
+        let dir = std.r#test.TempDir.with_prefix("dotenv")?
+        defer std.r#test.TempDir.close(move dir)?
+        let target = dir.join("target")?
+        let file = dir.join(".env")?
+        std.sys.write_text(target, "NAME=Earth")?
+        std.sys.Fs.symlink(target, file)?
+        let _ = invoke(dir, ["set", "NAME", "Mars"], 1)?
+        assert std.sys.Fs.stat(file)?.kind == .Symlink
+        assert std.sys.Fs.read_text(target)? == "NAME=Earth"
+    }
+}

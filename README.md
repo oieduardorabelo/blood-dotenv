@@ -59,7 +59,7 @@ Names use ASCII letters, digits and underscores and cannot start with a digit. S
 
 Quoted values can span lines. Single quotes decode escaped backslashes and apostrophes. Double quotes also decode escaped double quotes and `\\a`, `\\b`, `\\f`, `\\n`, `\\r`, `\\t` and `\\v`. No shell commands run.
 
-Keep secrets out of Git. Run `blood check`, `blood test` and `blood lint` to verify.
+Keep secrets out of Git.
 
 ## Edit files
 
@@ -89,4 +89,13 @@ The commands default to `.env` in the working directory. Use `-f PATH` or `--fil
 - `run -- COMMAND [ARGS...]` starts a child with shell values taking priority. Use `run --override -- COMMAND` to prefer file values. Only use trusted files. The child receives UTF-8 environment entries and inherits stdout and stderr. No shell is added. The disable flag skips the file for `run`.
 - The CLI returns 1 on errors or missing keys, 2 on invalid usage, and the child's exit code when a command runs.
 
-Run `python3 cli/test_cli.py` after building to check the CLI on macOS or Linux. Tests use temporary directories.
+## Tests
+
+Build the CLI before running the full suite from the repository root. The Blood tests run the compiled binary in temporary directories on macOS or Linux. The child process test uses `/bin/sh`.
+
+```sh
+blood check
+blood build dotenv_cli.main -o .blood/dotenv
+blood test
+blood lint
+```
