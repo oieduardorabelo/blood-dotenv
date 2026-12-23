@@ -1,0 +1,18 @@
+namespace dotenv
+
+pub fn load(path: str) -> Map<str, str> needs { std.sys.Fs } fails { Error } {
+    let text = try { std.sys.Fs.read_text(path)? } catch {
+        std.Malformed { .. } => fail .InvalidUtf8
+        std.sys.IoError { kind, .. } => fail .Read(kind)
+    }
+    parse(text)?
+}
+
+/// Prefer the process environment. A missing .env file is optional.
+pub fn var(key: str) -> Option<str> needs { std.sys.Env, std.sys.Fs } fails { Error } {
+    if std.sys.Env.var(key) is .Some(v) { return .Some(v.clone()) }
+    try { load(".env")?.lookup(key) } catch {
+        Error.Read(.NotFound) => .None
+        _ => ?
+    }
+}

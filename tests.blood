@@ -15,7 +15,7 @@ test "quotes and escapes" {
 }
 
 test "errors report only line numbers" {
-    for bad in ["1BAD=x", "X", "=missing", "A='bad", "A=\"x\" tail"] {
+    for bad in ["1BAD=x", "bad key", "=missing", "A='bad", "A=\"x\" tail"] {
         let result = try parse("# comment\n$bad")
         assert result is .Err(.InvalidLine(2))
     }
@@ -26,4 +26,36 @@ test "load a custom path" {
         std.sys.write_text("local.env", "NAME=Blood")?
         assert load("local.env")?.get("NAME")? == "Blood"
     }
+}
+
+test "references resolve in order without shell execution" {
+    let vars = parse("HOST=example.org\nURL=https://$${HOST}:$${PORT:-443}\nEMPTY=\nA=$${EMPTY:-fallback}/$${UNKNOWN}/$$HOST\nHOST=localhost")?
+    assert vars.get("URL")? == "https://example.org:443"
+    assert vars.get("A")? == "//$$HOST"
+}
+
+test "bare keys, empty strings, duplicate assignments and quoted keys" {
+    let doc = parse_document("A=old\nA\nB\nB=\n'long name'=Earth\nC # comment")?
+    assert doc.unset.contains("A")
+    assert doc.unset.contains("C")
+    assert !doc.unset.contains("B")
+    assert !doc.values.contains("A")
+    assert doc.values.get("B")? == ""
+    assert doc.values.get("long name")? == "Earth"
+}
+
+test "multiline values normalize newlines and preserve comments" {
+    let vars = parse("A='first\r\n# second\rthird' # comment\nB=\"one\n two\"")?
+    assert vars.get("A")? == "first\n# second\nthird"
+    assert vars.get("B")? == "one\n two"
+    let result = try parse("A='first\nsecond'\n=invalid")
+    assert result is .Err(.InvalidLine(3))
+}
+
+test "quote-specific escapes" {
+    let vars = parse("A='it\\'s \\\\ \\n'\nB=\"\\a\\b\\f\\v\\'\\q\"")?
+    assert vars.get("A")? == "it's \\ \\n"
+    let b = vars.get("B")?
+    assert b.byte(0) == 7 && b.byte(1) == 8 && b.byte(2) == 12 && b.byte(3) == 11
+    assert b.ends_with("'\\q")
 }

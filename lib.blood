@@ -1,7 +1,18 @@
 namespace dotenv
 
 @derive(Copy)
-pub enum Error { InvalidLine { line: u64 }, InvalidUtf8, Read { kind: std.sys.IoKind } }
+pub enum Error {
+    InvalidLine { line: u64 }
+    ExpansionLimit { line: u64 }
+    InvalidUtf8
+    Read { kind: std.sys.IoKind }
+}
+
+pub struct Document {
+    values: Map<str, str>
+    unset: Set<str>
+    invalid_lines: Vec<u64>
+}
 
 priv fn valid_key(key: str) -> bool {
     for i in 0..key.len() {
@@ -12,72 +23,146 @@ priv fn valid_key(key: str) -> bool {
     !key.is_empty()
 }
 
-priv fn value(raw: str, line: u64) -> str fails { Error } {
-    let text = raw.trim()
-    if text.is_empty() { return "" }
-    let quote = text.byte(0)
-    if quote != 34 && quote != 39 {
-        for i in 0..text.len() {
-            if text.byte(i) == 35 {
-                if i == 0 && raw.len() > 0 && (raw.byte(0) == 32 || raw.byte(0) == 9) { return "" }
-                if i > 0 && (text.byte(i-1) == 32 || text.byte(i-1) == 9) { return text[..i].trim() }
-            }
-        }
-        return text
+priv fn key_end(s: str) -> u64 {
+    for i in 0..s.len() {
+        let b = s.byte(i)
+        if b == 61 || b == 32 || b == 9 || b == 35 { return i }
     }
+    s.len()
+}
+
+priv fn unquoted(s: str) -> str {
+    for i in 1..s.len() {
+        if s.byte(i) == 35 && (s.byte(i-1) == 32 || s.byte(i-1) == 9) {
+            return s[..i].trim()
+        }
+    }
+    s.trim()
+}
+
+priv fn escape(b: u8, quote: u8) -> Option<u8> {
+    if b == 39 || b == 92 { return .Some(b) }
+    if quote == 39 { return .None }
+    match b {
+        34 => .Some(34), 97 => .Some(7), 98 => .Some(8), 102 => .Some(12),
+        110 => .Some(10), 114 => .Some(13), 116 => .Some(9), 118 => .Some(11),
+        _ => .None
+    }
+}
+
+priv fn quoted(first: str, rows: Vec<str>, mut pos: u64) -> str fails { Error } {
+    let line = pos
+    let quote = first.byte(0)
+    let out = std.bytes.Bytes.new()
+    let row = first[1..].clone()
+    loop {
+        let escaped = false
+        for i in 0..row.len() {
+            let b = row.byte(i)
+            if b == 0 { fail .InvalidLine(line) }
+            if escaped {
+                escaped = false
+                if escape(b, quote) is .Some(code) { out.push_byte(code) }
+                else {
+                    out.push_byte(92)
+                    out.push_byte(b)
+                }
+            } else if b == 92 {
+                escaped = true
+            } else if b == quote {
+                let tail = row[i+1..].trim()
+                if !tail.is_empty() && !tail.starts_with("#") { fail .InvalidLine(line) }
+                return try { out.to_str()? } catch { std.Malformed { .. } => fail .InvalidUtf8 }
+            } else { out.push_byte(b) }
+        }
+        if pos >= rows.len() { fail .InvalidLine(line) }
+        if escaped { out.push_byte(92) }
+        out.push_byte(10)
+        row = rows[pos].clone()
+        pos = pos + 1
+    }
+}
+
+priv struct Binding { key: str, value: Option<str> }
+
+priv fn binding(s: str, rows: Vec<str>, mut pos: u64) -> Binding fails { Error } {
+    let line = pos
+    let quoted_key = s.starts_with("'")
+    let end = if quoted_key { s.find_from("'", 1) ?? s.len() } else { key_end(s) }
+    if quoted_key && end == s.len() { fail .InvalidLine(line) }
+    let key = if quoted_key { s[1..end].clone() } else { s[..end].clone() }
+    if key.is_empty() || (!quoted_key && !valid_key(key)) || s.contains("\0") { fail .InvalidLine(line) }
+    let start = if quoted_key { end + 1 } else { end }
+    let rest = s[start..].trim()
+    if rest.is_empty() || rest.starts_with("#") { return Binding { key, value: .None } }
+    if !rest.starts_with("=") { fail .InvalidLine(line) }
+    let raw = rest[1..].trim()
+    let value = if raw.starts_with("'") || raw.starts_with("\"") {
+        quoted(raw, rows, mut pos)?
+    } else { unquoted(rest[1..]) }
+    Binding { key, value: .Some(value) }
+}
+
+priv fn expand(raw: str, lookup: str -> Option<str>, mut budget: u64, line: u64) -> str fails { Error } {
     let out = ""
-    let start: u64 = 1
-    let escaped = false
-    for i in 1..text.len() {
-        let b = text.byte(i)
-        if escaped {
-            escaped = false
-            if b == 110 || b == 114 || b == 116 || b == 34 || b == 92 {
-                out.push(text[start..i-1])
-                out.push(match b { 110 => "\n", 114 => "\r", 116 => "\t", 34 => "\"", _ => "\\" })
-                start = i + 1
+    let start: u64 = 0
+    loop {
+        let i = raw.find_from("$${", start) ?? raw.len()
+        if i == raw.len() { break }
+        let end = raw.find_from("}", i+2) ?? raw.len()
+        if end == raw.len() { break }
+        let expr = raw[i+2..end]
+        let sep = expr.find(":-") ?? expr.len()
+        let fallback = if sep == expr.len() { "" } else { expr[sep+2..].clone() }
+        let value = lookup(expr[..sep].clone()) ?? fallback
+        if value.len() > budget { fail .ExpansionLimit(line) }
+        budget = budget - value.len()
+        out.push(raw[start..i])
+        out.push(value)
+        start = end + 1
+    }
+    out.push(raw[start..])
+    out
+}
+
+priv fn decode(text: str, interpolate: bool, strict: bool, resolve: (Document, str) -> Option<str>) -> Document fails { Error } {
+    let doc = Document { values: Map.new(), unset: Set.new(), invalid_lines: [] }
+    let rows = text.replace("\r\n", "\n").replace("\r", "\n").split("\n")
+    let pos: u64 = 0
+    let budget: u64 = 8388608
+    while pos < rows.len() {
+        let s = rows[pos].trim()
+        pos = pos + 1
+        let line = pos
+        if s.is_empty() || s.starts_with("#") { continue }
+        if s.starts_with("export ") || s.starts_with("export\t") { s = s[7..].trim() }
+        let item = try { binding(s, rows, mut pos)? } catch {
+            Error.InvalidLine(n) => {
+                if strict { fail .InvalidLine(n) }
+                doc.invalid_lines.push(n)
+                continue
             }
-        } else if b == quote {
-            let tail = text[i+1..].trim()
-            if !tail.is_empty() && !tail.starts_with("#") { fail .InvalidLine(line) }
-            out.push(text[start..i])
-            return out
-        } else if quote == 34 && b == 92 {
-            escaped = true
+            _ => ?
+        }
+        if item.value is .Some(raw) {
+            let value = if interpolate {
+                expand(raw, { key => resolve(doc, key) }, mut budget, line)?
+            } else { raw.clone() }
+            let _ = doc.unset.remove(item.key)
+            doc.values.insert(item.key.clone(), move value)
+        } else {
+            let _ = doc.values.remove(item.key)
+            let _ = doc.unset.insert(item.key.clone())
         }
     }
-    fail .InvalidLine(line)
+    doc
+}
+
+pub fn parse_document(text: str) -> Document fails { Error } {
+    decode(text, true, true, { doc, key => doc.values.lookup(key) })?
 }
 
 pub fn parse(text: str) -> Map<str, str> fails { Error } {
-    let vars = Map.new<str, str>()
-    let line: u64 = 0
-    for row in text.lines() {
-        line = line + 1
-        let s = row.trim()
-        if s.is_empty() || s.starts_with("#") { continue }
-        if s.starts_with("export ") || s.starts_with("export\t") { s = s[7..].trim() }
-        let eq = s.find("=") ?? s.len()
-        let key = s[..eq].trim()
-        if eq == s.len() || !valid_key(key) || s.contains("\0") { fail .InvalidLine(line) }
-        vars.insert(move key, value(s[eq+1..], line)?)
-    }
-    vars
-}
-
-pub fn load(path: str) -> Map<str, str> needs { std.sys.Fs } fails { Error } {
-    let text = try { std.sys.Fs.read_text(path)? } catch {
-        std.Malformed { .. } => fail .InvalidUtf8
-        std.sys.IoError { kind, .. } => fail .Read(kind)
-    }
-    parse(text)?
-}
-
-/// Prefer the process environment. A missing .env file is optional.
-pub fn var(key: str) -> Option<str> needs { std.sys.Env, std.sys.Fs } fails { Error } {
-    if std.sys.Env.var(key) is .Some(v) { return .Some(v.clone()) }
-    try { load(".env")?.lookup(key) } catch {
-        Error.Read(.NotFound) => .None
-        _ => ?
-    }
+    let doc = parse_document(text)?
+    doc.values
 }
