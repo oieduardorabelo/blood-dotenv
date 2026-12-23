@@ -1,6 +1,6 @@
 # dotenv for Blood
 
-Read shell variables and .env files without changing the process environment. Tested on Blood 0.0.19.
+Read shell variables and .env files without changing the process environment. Tested on Blood 0.0.19 and 0.0.20.
 
 ```blood
 namespace app
