@@ -68,7 +68,7 @@ test "errors hide values and leave malformed files intact" {
         assert !result.stderr.contains("secret")
         assert std.sys.Fs.read_text(file)? == "=private\n"
         assert invoke(dir, ["run", "--"], 2)?.stderr.contains("Usage")
-        assert invoke(dir, ["--version"], 0)?.stdout.contains("0.0.5")
+        assert invoke(dir, ["--version"], 0)?.stdout.contains("0.0.6")
     }
 }
 

@@ -1,2 +1,2 @@
 /// Reads environment variables with .env file fallback, or parses .env text directly.
-Package { name: "dotenv", version: "0.0.5" }
+Package { name: "dotenv", version: "0.0.6" }

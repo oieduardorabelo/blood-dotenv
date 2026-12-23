@@ -60,7 +60,7 @@ priv fn execute(args: Vec<str>) -> u8 needs { std.sys.Env, std.sys.Fs, std.sys.P
         return 0
     }
     if action == "--version" {
-        print_line("dotenv 0.0.5")?
+        print_line("dotenv 0.0.6")?
         return 0
     }
     if action == "list" && count == 0 {
