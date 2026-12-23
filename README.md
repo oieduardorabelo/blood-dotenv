@@ -18,7 +18,7 @@ pub fn main() fails { dotenv.Error } {
 Install from your application’s package directory.
 
 ```sh
-blood pkg add github:oieduardorabelo/blood-dotenv@v0.0.4 --name dotenv --caps Env,Fs
+blood pkg add github:oieduardorabelo/blood-dotenv@v0.0.5 --name dotenv --caps Env,Fs
 ```
 
 To test locally, include this directory in a Blood workspace and add `Dep { name: "dotenv" }` to the app.
@@ -68,3 +68,25 @@ Keep secrets out of Git. Run `blood check`, `blood test` and `blood lint` to ver
 - `dotenv.unset_key(path, key)?` removes all occurrences, including their inline comments.
 
 Both edits return true when the file changed. They preserve unrelated lines, line endings, export prefixes and inline comments on updated entries. Updated values use double quotes, with escapes for quotes, backslashes and line breaks. References like `${NAME}` still expand on read. Edits reject malformed input and symbolic link targets. Blood writes the result atomically. Concurrent edits are not locked.
+
+## Command line
+
+Build the CLI from the repository root. These examples use a separate file.
+
+```sh
+blood build dotenv_cli.main -o .blood/dotenv
+.blood/dotenv -f demo.env set NAME Earth
+.blood/dotenv -f demo.env get NAME
+.blood/dotenv -f demo.env list
+.blood/dotenv -f demo.env run -- printenv NAME
+.blood/dotenv -f demo.env unset NAME
+```
+
+The commands default to `.env` in the working directory. Use `-f PATH` or `--file PATH` before the command to select a file. The CLI never edits a parent directory by discovery.
+
+- `get` and `list` print file values to stdout, including secrets. They use file-only interpolation.
+- `set` and `unset` are silent. Command arguments can appear in shell history or process listings. Avoid typing secrets on the command line.
+- `run -- COMMAND [ARGS...]` starts a child with shell values taking priority. Use `run --override -- COMMAND` to prefer file values. Only use trusted files. The child receives UTF-8 environment entries and inherits stdout and stderr. No shell is added. The disable flag skips the file for `run`.
+- The CLI returns 1 on errors or missing keys, 2 on invalid usage, and the child's exit code when a command runs.
+
+Run `python3 cli/test_cli.py` after building to check the CLI on macOS or Linux. Tests use temporary directories.

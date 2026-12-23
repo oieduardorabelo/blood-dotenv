@@ -1,0 +1,6 @@
+Package {
+    name: "dotenv_cli"
+    version: "0.0.5"
+    entry: "dotenv_cli.main"
+    deps: [Dep { name: "dotenv", source: .Path { path: ".." } }]
+}
