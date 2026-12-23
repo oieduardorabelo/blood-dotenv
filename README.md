@@ -99,3 +99,7 @@ blood build dotenv_cli.main -o .blood/dotenv
 blood test
 blood lint
 ```
+
+## License
+
+[MIT](LICENSE)
