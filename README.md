@@ -13,7 +13,13 @@ pub fn main() fails { dotenv.Error } {
 }
 ```
 
-Add this directory as a workspace member and declare `Dep { name: "dotenv" }` in the consuming package. Allow Env and Fs access.
+Install from your application's package directory.
+
+```sh
+blood pkg add github:oieduardorabelo/blood-dotenv@v0.1.0 --name dotenv --caps Env,Fs
+```
+
+Commit the updated `package.blood` and `package.lock`.
 
 - `dotenv.var("NAME")?` checks the process first, including empty values. It reads `.env` from the working directory only when needed. Missing file or key returns `.None`.
 - `dotenv.load("local.env")?` reads a file into a map once. Missing files raise a read error.
